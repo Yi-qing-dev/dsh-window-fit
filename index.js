@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -107,16 +108,23 @@ export function pickRatios(input, current) {
   }
 }
 
-/** True when the request comes from this application's own page. */
-export function isSameOriginRequest(req, host) {
-  if (typeof host !== 'string' || host === '') return false
+/**
+ * True when a write request carries this session's token and, if the browser sent
+ * an explicit Origin at all, that Origin belongs to the same host. The desktop
+ * page sends no Origin header, so a missing Origin is accepted.
+ */
+export function isAuthorizedRequest(req, token) {
+  const supplied = req?.headers?.['x-window-fit-token']
+  if (typeof supplied !== 'string' || supplied === '' || supplied !== token) return false
   const origin = req?.headers?.origin
-  if (typeof origin !== 'string' || origin === '') return false
-  try {
-    return new URL(origin).host === host
-  } catch {
-    return false
+  if (typeof origin === 'string' && origin !== '' && origin !== 'null') {
+    try {
+      if (new URL(origin).host !== req?.headers?.host) return false
+    } catch {
+      return false
+    }
   }
+  return true
 }
 
 export function apply(ctx, config) {
@@ -126,6 +134,9 @@ export function apply(ctx, config) {
     heightRatio: share(config?.heightRatio, DEFAULT_HEIGHT),
     timeoutSeconds: timeout(config?.timeoutSeconds, DEFAULT_TIMEOUT),
   }
+  // A fresh token per activation: the Settings row reads it from /state and
+  // echoes it on writes, so third-party pages cannot drive the routes.
+  const token = randomUUID()
 
   ctx.effect(() => {
     log(`apply ratios=${current.widthRatio}/${current.heightRatio}`)
@@ -138,6 +149,7 @@ export function apply(ctx, config) {
     widthRatio: current.widthRatio,
     heightRatio: current.heightRatio,
     timeoutSeconds: current.timeoutSeconds,
+    token,
   })
 
   // Services are only reachable from a context that injected them, so the
@@ -160,17 +172,17 @@ export function apply(ctx, config) {
     })
     log(`routes registered under ${ROUTE} (scoped=${webCtx !== ctx})`)
 
-    /** Refuse callers that are not this application's own page. */
-    const ownPage = (req, res) => {
-      if (isSameOriginRequest(req, req?.headers?.host)) return true
-      log(`rejected request without a same-origin Origin header (${String(req?.headers?.origin ?? 'none')})`)
-      sendJson(res, 403, { ok: false, error: 'cross-origin requests are not allowed' })
+    /** Refuse writes that do not carry this session's token. */
+    const authorized = (req, res) => {
+      if (isAuthorizedRequest(req, token)) return true
+      log(`rejected write without a valid token (origin=${String(req?.headers?.origin ?? 'none')})`)
+      sendJson(res, 403, { ok: false, error: 'missing or invalid request token' })
       return false
     }
 
     register('apply', async (req, res) => {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-      if (!ownPage(req, res)) return
+      if (!authorized(req, res)) return
       const body = await readJsonBody(req)
       if (body.ok !== true) return sendJson(res, 400, { ok: false, error: body.error })
       const { widthRatio, heightRatio } = pickRatios(body.value, current)
@@ -180,7 +192,7 @@ export function apply(ctx, config) {
 
     register('save', async (req, res) => {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'method not allowed' })
-      if (!ownPage(req, res)) return
+      if (!authorized(req, res)) return
       const body = await readJsonBody(req)
       if (body.ok !== true) return sendJson(res, 400, { ok: false, error: body.error })
       const widthRatio = Number(body.value?.widthRatio)

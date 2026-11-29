@@ -9,7 +9,7 @@ window.__ModuleLoader__.load({
     const copy = zh
       ? {
           title: '窗口大小',
-          description: '启动时按屏幕比例缩放窗口并居中（仅 Windows）',
+          description: '启动时按屏幕比例缩放窗口并居中',
           width: '宽',
           height: '高',
           save: '保存并应用',
@@ -21,7 +21,7 @@ window.__ModuleLoader__.load({
         }
       : {
           title: 'Window size',
-          description: 'Scales and centres the desktop window on launch (Windows only)',
+          description: 'Scales and centres the desktop window on launch',
           width: 'W',
           height: 'H',
           save: 'Save and apply',
@@ -83,12 +83,14 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = React.useState(copy.loading)
       const [error, setError] = React.useState(false)
       const [busy, setBusy] = React.useState(false)
+      const token = React.useRef('')
 
       const load = React.useCallback(() => {
         fetch(`${API}/state`, { cache: 'no-store' })
           .then((response) => response.json())
           .then((data) => {
             if (data?.ok !== true) throw new Error(data?.error || 'state failed')
+            token.current = typeof data.token === 'string' ? data.token : ''
             setWidth(toPercent(data.widthRatio))
             setHeight(toPercent(data.heightRatio))
             setStatus('')
@@ -107,7 +109,8 @@ window.__ModuleLoader__.load({
       const post = React.useCallback(async (suffix, body) => {
         const response = await fetch(`${API}/${suffix}`, {
           method: 'POST',
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'x-window-fit-token': token.current },
+          credentials: 'same-origin',
           body: JSON.stringify(body ?? {}),
         })
         return response.json()

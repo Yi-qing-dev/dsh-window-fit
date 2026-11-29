@@ -22,6 +22,8 @@
 
 设置行读写 `/api/window-fit/*` 路由，配置保存在当前 profile 的插件行里。
 
+写操作需要本次插件激活生成的会话令牌：`GET /state` 返回令牌，`POST /apply` 与 `POST /save` 必须带 `x-window-fit-token`，否则返回 403。令牌每次激活都会更换，其他网页拿不到它。
+
 ## 配置
 
 | 字段 | 默认 | 含义 |
